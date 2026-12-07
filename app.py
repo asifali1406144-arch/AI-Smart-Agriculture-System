@@ -2,21 +2,33 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-from PIL import Image
-from transformers import pipeline
+import numpy as np
+import torch
 
-# ---------------- PAGE CONFIG ----------------
+from PIL import Image
+from transformers import AutoModelForImageClassification
+
+# ==========================================
+# 1. PAGE CONFIGURATION
+# ==========================================
+
 st.set_page_config(
-    page_title="AI Smart Agriculture",
+    page_title="AI Smart Agriculture System",
     page_icon="🌱",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-# ---------------- CUSTOM DESIGN ----------------
+MODEL_NAME = "linkanjarad/mobilenet_v2_1.0_224-plant-disease-identification"
+
+# ==========================================
+# 2. CUSTOM CSS
+# ==========================================
+
 st.markdown("""
 <style>
 .stApp {
-    background-color: #f3f8f1;
+    background-color: #f1f7f0;
 }
 [data-testid="stSidebar"] {
     background-color: #123c2b;
@@ -25,64 +37,119 @@ st.markdown("""
     color: white !important;
 }
 .main-title {
-    font-size: 38px;
-    font-weight: bold;
-    color: #155b38;
+    color: #17623a;
+    font-size: 36px;
+    font-weight: 800;
 }
 .subtitle {
-    color: #607d68;
+    color: #66816b;
     font-size: 16px;
 }
-.metric-card {
+div[data-testid="stMetric"] {
     background: white;
-    padding: 20px;
+    padding: 18px;
     border-radius: 12px;
     border-left: 5px solid #27834e;
-    box-shadow: 0 2px 8px #00000010;
+}
+.stButton button {
+    background-color: #17623a;
+    color: white;
+    border-radius: 8px;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# ---------------- LOAD AI MODEL ----------------
-MODEL_NAME = "linkanjarad/mobilenet_v2_1.0_224-plant-disease-identification"
+# ==========================================
+# 3. LOAD TRAINED AI MODEL
+# ==========================================
 
 @st.cache_resource
 def load_model():
-    return pipeline(
-        "image-classification",
-        model=MODEL_NAME,
-        device=-1
+    model = AutoModelForImageClassification.from_pretrained(
+        MODEL_NAME
+    )
+    model.eval()
+    return model
+
+# ==========================================
+# 4. IMAGE PREPROCESSING
+# ==========================================
+
+def preprocess_image(image):
+
+    image = image.convert("RGB")
+
+    width, height = image.size
+
+    # Resize shortest side to 256
+    if width < height:
+        new_width = 256
+        new_height = int(height * 256 / width)
+    else:
+        new_height = 256
+        new_width = int(width * 256 / height)
+
+    image = image.resize(
+        (new_width, new_height),
+        Image.Resampling.BILINEAR
     )
 
-# ---------------- SESSION HISTORY ----------------
-if "history" not in st.session_state:
-    st.session_state.history = []
+    # Center crop 224 x 224
+    left = (new_width - 224) // 2
+    top = (new_height - 224) // 2
 
-# ---------------- DISEASE INFORMATION ----------------
+    image = image.crop((
+        left, top, left + 224, top + 224
+    ))
+
+    # Normalize image
+    array = np.asarray(image).astype(np.float32) / 255.0
+    array = (array - 0.5) / 0.5
+
+    tensor = torch.from_numpy(array)
+    tensor = tensor.permute(2, 0, 1).unsqueeze(0)
+
+    return tensor
+
+# ==========================================
+# 5. DISEASE INFORMATION
+# ==========================================
+
 def get_information(label):
-    name = label.replace("___", " - ").replace("_", " ")
-    lower = name.lower()
 
-    if "healthy" in lower:
+    name = label.replace("___", " - ").replace("_", " ")
+
+    if "healthy" in label.lower():
+
         return (
             "Healthy Plant",
-            "The model classified this leaf as healthy.",
-            "Continue regular plant care and monitoring."
+            "The AI model classified this leaf as healthy.",
+            "Continue regular watering, sunlight and plant monitoring."
         )
 
     return (
         "Possible Disease Detected",
-        "The model identified a possible plant disease: " + name,
-        "Remove affected plant material only after expert confirmation. "
-        "Monitor nearby plants and seek advice from an agricultural expert."
+        "The AI model identified a possible disease: " + name,
+        "Monitor the plant and nearby crops. Seek advice from an "
+        "agricultural expert before applying any treatment."
     )
 
-# ---------------- SIDEBAR ----------------
+# ==========================================
+# 6. SESSION HISTORY
+# ==========================================
+
+if "history" not in st.session_state:
+    st.session_state.history = []
+
+# ==========================================
+# 7. SIDEBAR NAVIGATION
+# ==========================================
+
 st.sidebar.title("🌱 SMART AGRICULTURE")
 st.sidebar.caption("AI Plant Health Assistant")
 
 page = st.sidebar.radio(
-    "NAVIGATION",
+    "MAIN MENU",
     [
         "Dashboard",
         "Disease Detection",
@@ -93,15 +160,24 @@ page = st.sidebar.radio(
 )
 
 st.sidebar.markdown("---")
-st.sidebar.info("Computer Vision | Deep Learning | AI")
+st.sidebar.write("Computer Vision")
+st.sidebar.write("Deep Learning")
+st.sidebar.write("Plant Disease AI")
 
-# ---------------- DASHBOARD ----------------
+st.sidebar.markdown("---")
+st.sidebar.caption("AI Smart Agriculture System")
+
+# ==========================================
+# 8. DASHBOARD
+# ==========================================
+
 if page == "Dashboard":
 
     st.markdown(
         '<div class="main-title">🌿 AI Smart Agriculture System</div>',
         unsafe_allow_html=True
     )
+
     st.markdown(
         '<div class="subtitle">Intelligent Plant Disease Classification Dashboard</div>',
         unsafe_allow_html=True
@@ -110,48 +186,55 @@ if page == "Dashboard":
     st.markdown("---")
 
     total = len(st.session_state.history)
+
     healthy = sum(
         1 for x in st.session_state.history
         if "healthy" in x["Prediction"].lower()
     )
-    disease = total - healthy
+
+    possible_disease = total - healthy
 
     c1, c2, c3 = st.columns(3)
 
     c1.metric("Total Predictions", total)
     c2.metric("Healthy Results", healthy)
-    c3.metric("Possible Diseases", disease)
+    c3.metric("Possible Diseases", possible_disease)
 
     st.markdown("## 🌾 Welcome to Smart Agriculture")
 
     st.write("""
-    This project uses Artificial Intelligence and Computer Vision
-    to classify plant leaf images into different health and disease
-    categories.
+    AI Smart Agriculture is a Computer Vision project that
+    uses a trained Deep Learning model to classify plant leaf images.
 
-    Upload a leaf image and let the trained AI model analyze it.
+    Upload a plant leaf image and get an AI-generated classification.
     """)
 
     a, b = st.columns(2)
 
     with a:
         st.markdown("### 🔍 Disease Detection")
-        st.write("Upload plant leaf images for AI classification.")
+        st.write("Upload a leaf image and analyze its condition.")
 
     with b:
-        st.markdown("### 📊 Smart Analytics")
-        st.write("View prediction history and graphical analysis.")
+        st.markdown("### 📊 Analytics")
+        st.write("Explore prediction history and graphical results.")
 
-    st.success("Select Disease Detection from the sidebar to begin.")
+    st.success("Select Disease Detection from the sidebar to start.")
 
-# ---------------- DISEASE DETECTION ----------------
+# ==========================================
+# 9. DISEASE DETECTION
+# ==========================================
+
 elif page == "Disease Detection":
 
     st.title("🔬 Plant Disease Detection")
-    st.write("Upload a clear image of a single plant leaf.")
+
+    st.write(
+        "Upload a clear image of a single plant leaf."
+    )
 
     uploaded_file = st.file_uploader(
-        "Choose a Leaf Image",
+        "Choose Plant Leaf Image",
         type=["jpg", "jpeg", "png"]
     )
 
@@ -162,8 +245,11 @@ elif page == "Disease Detection":
         left, right = st.columns(2)
 
         with left:
-            st.image(image, caption="Uploaded Leaf Image",
-                     use_container_width=True)
+            st.image(
+                image,
+                caption="Uploaded Plant Leaf",
+                use_container_width=True
+            )
 
         with right:
             st.markdown("### Image Information")
@@ -173,39 +259,78 @@ elif page == "Disease Detection":
         if st.button("🔍 Analyze Plant Image", type="primary"):
 
             try:
-                with st.spinner("AI model is analyzing your image..."):
 
-                    classifier = load_model()
-                    results = classifier(
-                        image.resize((224, 224)),
-                        top_k=3
+                with st.spinner(
+                    "Loading AI model and analyzing image..."
+                ):
+
+                    model = load_model()
+
+                    tensor = preprocess_image(image)
+
+                    with torch.no_grad():
+                        outputs = model(pixel_values=tensor)
+
+                        probabilities = torch.softmax(
+                            outputs.logits, dim=1
+                        )[0]
+
+                    scores, indices = torch.topk(
+                        probabilities, k=3
                     )
 
+                    results = []
+
+                    for score, index in zip(
+                        scores.tolist(),
+                        indices.tolist()
+                    ):
+
+                        label = model.config.id2label.get(
+                            index,
+                            model.config.id2label.get(
+                                str(index), str(index)
+                            )
+                        )
+
+                        results.append({
+                            "label": label,
+                            "score": score
+                        })
+
+                # Best prediction
                 best = results[0]
+
                 label = best["label"]
                 confidence = best["score"] * 100
 
                 st.markdown("---")
-                st.subheader("📋 AI Prediction Result")
+                st.subheader("📋 AI Prediction Results")
 
-                st.metric("Prediction Confidence",
-                          f"{confidence:.2f}%")
+                st.metric(
+                    "Prediction Confidence",
+                    f"{confidence:.2f}%"
+                )
 
                 st.write("**Model Classification:**", label)
 
                 if "healthy" in label.lower():
                     st.success("🌿 Model classified this leaf as HEALTHY")
                 else:
-                    st.warning("⚠️ Possible plant disease classification")
+                    st.warning("⚠️ Possible Plant Disease Detected")
 
                 title, description, advice = get_information(label)
 
-                st.markdown("### 🌱 Result Information")
+                st.markdown("### 🌱 Disease Information")
+
                 st.write("**Category:**", title)
                 st.write(description)
-                st.write("**General Care Guidance:**", advice)
 
-                st.markdown("### Top 3 Model Predictions")
+                st.markdown("### 💡 General Care Guidance")
+                st.info(advice)
+
+                # Top predictions graph
+                st.markdown("### 📊 Top 3 AI Predictions")
 
                 chart_data = pd.DataFrame({
                     "Class": [r["label"] for r in results],
@@ -219,27 +344,38 @@ elif page == "Disease Detection":
                     x="Confidence (%)",
                     y="Class",
                     orientation="h",
-                    color="Confidence (%)",
-                    title="Top 3 Classification Results"
+                    title="Top 3 Classification Results",
+                    color="Confidence (%)"
                 )
 
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True
+                )
 
+                # Save history
                 st.session_state.history.append({
                     "Prediction": label,
                     "Confidence": round(confidence, 2)
                 })
 
+                st.success("Prediction completed successfully!")
+
                 st.caption(
-                    "Results are educational predictions, not a "
-                    "confirmed agricultural diagnosis."
+                    "Educational AI prediction only. "
+                    "This result is not a confirmed agricultural diagnosis."
                 )
 
             except Exception as e:
-                st.error("Model could not process the image.")
-                st.exception(e)
 
-# ---------------- HISTORY ----------------
+                st.error("AI model could not process the image.")
+
+                st.code(str(e))
+
+# ==========================================
+# 10. PREDICTION HISTORY
+# ==========================================
+
 elif page == "Prediction History":
 
     st.title("📁 Prediction History")
@@ -247,25 +383,37 @@ elif page == "Prediction History":
     if st.session_state.history:
 
         df = pd.DataFrame(st.session_state.history)
-        st.dataframe(df, use_container_width=True)
+
+        st.dataframe(
+            df,
+            use_container_width=True
+        )
 
         csv = df.to_csv(index=False).encode("utf-8")
 
         st.download_button(
-            "Download History CSV",
+            "⬇️ Download History CSV",
             csv,
-            "prediction_history.csv",
+            "plant_prediction_history.csv",
             "text/csv"
         )
 
         if st.button("Clear History"):
+
             st.session_state.history = []
             st.rerun()
 
     else:
-        st.info("No predictions available yet. Analyze a leaf image first.")
 
-# ---------------- ANALYTICS ----------------
+        st.info(
+            "No predictions available. "
+            "Analyze a plant image first."
+        )
+
+# ==========================================
+# 11. ANALYTICS
+# ==========================================
+
 elif page == "Analytics":
 
     st.title("📊 Agriculture Analytics")
@@ -282,8 +430,14 @@ elif page == "Analytics":
         disease_count = len(df) - healthy_count
 
         chart_df = pd.DataFrame({
-            "Category": ["Healthy", "Possible Disease"],
-            "Count": [healthy_count, disease_count]
+            "Category": [
+                "Healthy",
+                "Possible Disease"
+            ],
+            "Count": [
+                healthy_count,
+                disease_count
+            ]
         })
 
         fig = px.pie(
@@ -294,50 +448,84 @@ elif page == "Analytics":
             hole=0.4
         )
 
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(
+            fig,
+            use_container_width=True
+        )
 
         fig2 = px.bar(
             df,
+            x="Prediction",
             y="Confidence",
-            title="Prediction Confidence Analysis",
-            labels={"Confidence": "Confidence (%)"}
+            title="Prediction Confidence Analysis"
         )
 
-        st.plotly_chart(fig2, use_container_width=True)
+        st.plotly_chart(
+            fig2,
+            use_container_width=True
+        )
 
     else:
-        st.info("Analyze some plant images to generate analytics.")
 
-# ---------------- ABOUT ----------------
+        st.info(
+            "Analyze plant images to generate analytics."
+        )
+
+# ==========================================
+# 12. ABOUT PROJECT
+# ==========================================
+
 elif page == "About Project":
 
     st.title("ℹ️ About AI Smart Agriculture")
 
     st.write("""
-    AI Smart Agriculture is a Computer Vision project designed
-    to classify plant leaf diseases using Deep Learning.
+    AI Smart Agriculture is a Computer Vision project
+    designed to classify plant leaf diseases using Deep Learning.
 
-    **Technologies Used:**
+    ### Technologies Used
+
     - Python
     - Streamlit
-    - OpenCV (planned image processing extension)
+    - PyTorch
     - MobileNetV2
     - Hugging Face Transformers
+    - NumPy
     - Pandas
     - Plotly
+    - Pillow
 
-    **AI Method:**
-    Image Classification using a pretrained,
-    fine-tuned MobileNetV2 model.
+    ### Computer Vision Techniques
 
-    **Dataset:**
-    PlantVillage dataset.
+    - Image Upload
+    - Image Resizing
+    - Image Cropping
+    - Image Normalization
+    - Deep Learning Classification
+
+    ### Dataset
+
+    PlantVillage dataset with 38 plant disease
+    and healthy leaf categories.
+
+    ### AI Model
+
+    Fine-tuned MobileNetV2 image classification model.
     """)
 
     st.info(
-        "This application is an educational prototype. "
-        "Real-world plant disease decisions require expert verification."
+        "This project is an educational prototype. "
+        "AI predictions should be verified by an agricultural expert."
     )
 
-st.sidebar.markdown("---")
-st.sidebar.caption("AI Smart Agriculture System | CV Project")
+# ==========================================
+# 13. FOOTER
+# ==========================================
+
+st.markdown("---")
+
+st.markdown(
+    "<center>🌱 AI Smart Agriculture System | Computer Vision Project</center>",
+    unsafe_allow_html=True
+)
+
