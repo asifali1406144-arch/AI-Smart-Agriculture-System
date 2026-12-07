@@ -3,5 +3,6 @@ streamlit
 pandas
 plotly
 pillow
-transformers
-torch
+numpy
+torch>=2.6
+transformers>=4.40,<5
